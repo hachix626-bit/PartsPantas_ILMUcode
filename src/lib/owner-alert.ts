@@ -60,11 +60,9 @@ export async function alertOwner(
 
     const chatIdValue = await getSetting(db, "owner_chat_id");
     if (!chatIdValue) {
-      // Owner not connected yet; log so the alert isn't lost during setup.
-      console.log(
-        `[owner-alert] (owner not connected) ${templateKey}:`,
-        JSON.stringify(vars),
-      );
+      // Owner not connected yet; log which alert was dropped (not its
+      // contents — shop replies can contain contact details).
+      console.log(`[owner-alert] (owner not connected) dropped ${templateKey}`);
       return;
     }
 

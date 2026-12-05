@@ -51,7 +51,7 @@ export async function POST(request: Request) {
   try {
     await cleanSeed();
   } catch (e) {
-    console.error("[db-reset] failed:", e);
+    console.error("[db-reset] failed:", e instanceof Error ? e.message : e);
     return Response.json({ error: "Clean seed failed." }, { status: 500 });
   }
 
