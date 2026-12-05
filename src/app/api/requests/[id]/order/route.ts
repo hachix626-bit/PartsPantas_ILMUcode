@@ -8,7 +8,6 @@ import { db } from "@/db";
 import {
   messages,
   quotes,
-  requestShops,
   requests,
   shops,
 } from "@/db/schema";

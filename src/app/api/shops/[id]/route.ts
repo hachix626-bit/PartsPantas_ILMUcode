@@ -76,7 +76,7 @@ export async function DELETE(_request: Request, { params }: Params) {
   if (!Number.isInteger(shopId)) return jsonError("Invalid id.");
 
   const deleted = await db.transaction(async (tx) => {
-    const rows = await tx
+    await tx
       .delete(shopCategories)
       .where(eq(shopCategories.shopId, shopId))
       .returning({ shopId: shopCategories.shopId });

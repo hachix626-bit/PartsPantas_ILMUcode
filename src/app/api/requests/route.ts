@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { asc, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { parts, requests, requestShops, shops } from "@/db/schema";
 import { jsonError, optionalInt, readJson, requireInt, requireName } from "@/lib/api";

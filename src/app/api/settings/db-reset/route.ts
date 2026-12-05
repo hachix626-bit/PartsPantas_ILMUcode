@@ -4,7 +4,6 @@
  * Templates and settings are re-inserted at defaults.
  */
 import { createClient } from "@libsql/client";
-import { db } from "@/db";
 import { cleanSeed } from "@/db/seed-data";
 import { jsonError, readJson } from "@/lib/api";
 
