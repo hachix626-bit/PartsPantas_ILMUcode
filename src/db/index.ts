@@ -8,6 +8,9 @@ declare global {
 
 export type Db = ReturnType<typeof drizzle<typeof schema>>;
 
+/** Server-side database handle. Only use in server code (API routes, etc). */
+export const db: Db = createDb();
+
 export function createDb(url?: string, authToken?: string): Db {
   const client: Client = createClient({
     url: url ?? process.env.DATABASE_URL ?? "file:./data/app.db",
