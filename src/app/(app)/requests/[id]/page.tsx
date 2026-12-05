@@ -126,7 +126,6 @@ export default function RequestDetailPage() {
   }
 
   const { request } = data;
-  const quotedShopIds = new Set(data.quotes.map((q) => q.shopId));
   const noStockShops = data.shops.filter((s) => s.status === "no_stock");
   const failedShops = data.shops.filter((s) => s.status === "failed");
   const pendingShops = data.shops.filter(
