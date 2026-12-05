@@ -4,10 +4,21 @@
  * valid calls — Telegram retries non-2xx responses, so handler failures
  * are logged instead of returned.
  */
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { requestShops, shops } from "@/db/schema";
-import { answerCallbackQuery, safeTelegramError, sendTemplate } from "@/lib/telegram";
+import {
+  messages,
+  quotes,
+  requestShops,
+  requests,
+  shops,
+} from "@/db/schema";
+import {
+  answerCallbackQuery,
+  safeTelegramError,
+  sendTemplate,
+} from "@/lib/telegram";
+import { parsePriceSen } from "@/lib/price";
 
 type TelegramUpdate = {
   update_id: number;
@@ -15,6 +26,7 @@ type TelegramUpdate = {
     message_id: number;
     chat: { id: number };
     text?: string;
+    reply_to_message?: { message_id: number };
   };
   callback_query?: {
     id: string;
@@ -22,7 +34,6 @@ type TelegramUpdate = {
     message?: { message_id: number; chat: { id: number } };
   };
 };
-
 export async function POST(request: Request) {
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
   if (
@@ -55,7 +66,11 @@ async function handleUpdate(update: TelegramUpdate) {
     return;
   }
   if (update.message?.text) {
-    await handleMessage(update.message as NonNullable<TelegramUpdate["message"]> & { text: string });
+    await handleMessage(
+      update.message as NonNullable<TelegramUpdate["message"]> & {
+        text: string;
+      },
+    );
   }
 }
 
@@ -94,15 +109,135 @@ async function handleMessage(
     return;
   }
 
-  // Any other message from a chat that is not a connected shop
-  const knownShop = (
+  const shop = (
     await db.select().from(shops).where(eq(shops.telegramChatId, chatId))
   )[0];
-  if (!knownShop) {
+  if (!shop) {
     await sendTemplate(db, chatId, "not_partner", {});
+    return;
+  }
+
+  await handleShopReply(shop.id, chatId, message, text);
+}
+
+/**
+ * A text message from a connected shop: match it to a request, store it,
+ * and extract a price into a quote when present.
+ */
+async function handleShopReply(
+  shopId: number,
+  chatId: number,
+  message: { message_id: number; reply_to_message?: { message_id: number } },
+  text: string,
+) {
+  const requestId = await matchRequest(shopId, message);
+
+  if (requestId === null) {
+    await sendTemplate(db, chatId, "unmatched_reply", {});
+    return;
+  }
+
+  // Save the incoming message in the thread
+  await db.insert(messages).values({
+    requestId,
+    shopId,
+    direction: "in",
+    text,
+    telegramMessageId: message.message_id,
+  });
+
+  // Extract a price; when found, record the quote and update the status
+  const priceSen = parsePriceSen(text);
+  if (priceSen !== null) {
+    await db.insert(quotes).values({
+      requestId,
+      shopId,
+      priceSen,
+      rawText: text,
+    });
+    const linkRow = (
+      await db
+        .select({ id: requestShops.id })
+        .from(requestShops)
+        .where(
+          and(eq(requestShops.requestId, requestId), eq(requestShops.shopId, shopId)),
+        )
+    )[0];
+    if (linkRow) {
+      await db
+        .update(requestShops)
+        .set({ status: "quoted", submittedAt: new Date() })
+        .where(eq(requestShops.id, linkRow.id));
+    }
+    await notifyOwnerOfQuote(requestId, shopId, priceSen, text);
   }
 }
 
+/**
+ * Find the request a shop reply belongs to:
+ * 1. Telegram Reply → match the replied-to message id against this shop's
+ *    request_shops.telegram_message_id, then against outgoing messages in
+ *    the shop's threads.
+ * 2. No Reply → the shop's most recent open request.
+ * 3. Otherwise null (caller sends the "unmatched reply" template).
+ */
+async function matchRequest(
+  shopId: number,
+  message: { reply_to_message?: { message_id: number } },
+): Promise<number | null> {
+  const repliedTo = message.reply_to_message?.message_id;
+  if (repliedTo !== undefined) {
+    // Match against the original broadcast message
+    const direct = (
+      await db
+        .select({ requestId: requestShops.requestId })
+        .from(requestShops)
+        .where(
+          and(
+            eq(requestShops.shopId, shopId),
+            eq(requestShops.telegramMessageId, repliedTo),
+          ),
+        )
+    )[0];
+    if (direct) return direct.requestId;
+
+    // Match against an outgoing message in this shop's thread
+    const viaThread = (
+      await db
+        .select({ requestId: messages.requestId })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.shopId, shopId),
+            eq(messages.direction, "out"),
+            eq(messages.telegramMessageId, repliedTo),
+          ),
+        )
+    )[0];
+    if (viaThread) return viaThread.requestId;
+  }
+
+  // No reply context (or it didn't match): most recent open request
+  // this shop was sent.
+  const recent = (
+    await db
+      .select({ requestId: requestShops.requestId })
+      .from(requestShops)
+      .innerJoin(requests, eq(requestShops.requestId, requests.id))
+      .where(
+        and(
+          eq(requestShops.shopId, shopId),
+          eq(requests.status, "open"),
+        ),
+      )
+      .orderBy(desc(requests.createdAt), desc(requestShops.id))
+  )[0];
+  return recent?.requestId ?? null;
+}
+
+/**
+ * "Tiada stok / No stock" inline button pressed by a shop.
+ */
 async function handleCallbackQuery(
   query: NonNullable<TelegramUpdate["callback_query"]>,
 ) {
@@ -119,7 +254,6 @@ async function handleCallbackQuery(
     await db
       .select({
         id: requestShops.id,
-        shopName: shops.name,
         telegramChatId: shops.telegramChatId,
       })
       .from(requestShops)
@@ -140,4 +274,19 @@ async function handleCallbackQuery(
   }
 
   await answerCallbackQuery(query.id);
+}
+
+/**
+ * Owner alert for a new quote. The owner chat isn't wired up yet, so for
+ * now this just logs the alert that would be sent.
+ */
+async function notifyOwnerOfQuote(
+  requestId: number,
+  shopId: number,
+  priceSen: number,
+  replyText: string,
+) {
+  console.log(
+    `[owner-alert] quote: request=${requestId} shop=${shopId} price=${priceSen} sen, reply="${replyText}"`,
+  );
 }

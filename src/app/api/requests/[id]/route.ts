@@ -1,6 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { quotes, requests, requestShops, shops } from "@/db/schema";
+import { messages, quotes, requests, requestShops, shops } from "@/db/schema";
 import { jsonError } from "@/lib/api";
 
 type Params = { params: Promise<{ id: string }> };
@@ -48,9 +48,25 @@ export async function GET(_request: Request, { params }: Params) {
     .where(eq(quotes.requestId, requestId))
     .orderBy(asc(quotes.priceSen));
 
+  const messageRows = await db
+    .select({
+      id: messages.id,
+      shopId: messages.shopId,
+      shopName: shops.name,
+      direction: messages.direction,
+      text: messages.text,
+      telegramMessageId: messages.telegramMessageId,
+      createdAt: messages.createdAt,
+    })
+    .from(messages)
+    .innerJoin(shops, eq(messages.shopId, shops.id))
+    .where(eq(messages.requestId, requestId))
+    .orderBy(asc(messages.id));
+
   return Response.json({
     request,
     shops: sentRows,
     quotes: quoteRows,
+    messages: messageRows,
   });
 }
