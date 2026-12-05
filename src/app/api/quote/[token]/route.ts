@@ -8,8 +8,7 @@ import { db } from "@/db";
 import { quotes, requestShops, requests, shops } from "@/db/schema";
 import { jsonError, readJson } from "@/lib/api";
 import {
-  alertOwnerNoStock,
-  alertOwnerQuote,
+  alertOwner,
   requestLink,
 } from "@/lib/owner-alert";
 import { renderTemplateFromDb } from "@/lib/template-resolver";
@@ -146,18 +145,27 @@ export async function POST(request: Request, { params }: Params) {
 
   // Owner alert (template based; falls back to logging when the owner
   // chat isn't connected yet).
-  const brief = {
-    requestId: form.requestId,
-    makeName: form.makeName,
-    modelName: form.modelName,
-    year: form.year,
-    partText: form.partText,
-  };
   const link = requestLink(process.env.APP_URL, form.requestId);
   if (answer === "in_stock") {
-    await alertOwnerQuote(db, brief, form.shopName, priceSen!, rawText, link);
+    await alertOwner(db, "shop_reply", "owner_quote", {
+      shop: form.shopName,
+      price: `RM ${Number(body.price).toFixed(2)}`,
+      car: form.makeName.toLowerCase(),
+      model: form.modelName.toLowerCase(),
+      year: String(form.year),
+      part: (form.partText ?? "").toLowerCase(),
+      reply: rawText,
+      link,
+    });
   } else {
-    await alertOwnerNoStock(db, brief, form.shopName, link);
+    await alertOwner(db, "shop_reply", "owner_no_stock", {
+      shop: form.shopName,
+      car: form.makeName.toLowerCase(),
+      model: form.modelName.toLowerCase(),
+      year: String(form.year),
+      part: (form.partText ?? "").toLowerCase(),
+      link,
+    });
   }
 
   // Best-effort confirmation to the shop's Telegram; never fail the form.

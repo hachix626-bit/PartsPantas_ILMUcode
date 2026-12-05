@@ -13,7 +13,7 @@ import {
   shops,
 } from "@/db/schema";
 import { jsonError, readJson } from "@/lib/api";
-import { alertOwnerOrder, requestLink } from "@/lib/owner-alert";
+import { alertOwner, requestLink } from "@/lib/owner-alert";
 import { renderTemplateFromDb } from "@/lib/template-resolver";
 import { formatPickup } from "@/lib/templates";
 import { safeTelegramError, sendMessage } from "@/lib/telegram";
@@ -117,20 +117,16 @@ export async function POST(request: Request, { params }: Params) {
   }
 
   // Owner alert
-  await alertOwnerOrder(
-    db,
-    {
-      requestId,
-      makeName: requestRow.makeName,
-      modelName: requestRow.modelName,
-      year: requestRow.year,
-      partText: requestRow.partText,
-    },
-    shop?.name ?? `shop ${quote.shopId}`,
-    quote.priceSen ?? 0,
-    pickupText,
-    requestLink(process.env.APP_URL, requestId),
-  );
+  await alertOwner(db, "order", "owner_order", {
+    shop: shop?.name ?? `shop ${quote.shopId}`,
+    price: quote.priceSen !== null ? `RM ${(quote.priceSen / 100).toFixed(2)}` : "",
+    car: requestRow.makeName.toLowerCase(),
+    model: requestRow.modelName.toLowerCase(),
+    year: String(requestRow.year),
+    part: (requestRow.partText ?? "").toLowerCase(),
+    pickup: pickupText,
+    link: requestLink(process.env.APP_URL, requestId),
+  });
 
   return Response.json({ ok: true, status: "ordered" });
 }

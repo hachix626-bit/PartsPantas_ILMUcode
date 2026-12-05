@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { apiRequest } from "@/lib/client-api";
 
 type Status = {
@@ -29,12 +30,59 @@ const envLabels: { key: keyof Status["env"]; label: string }[] = [
   { key: "appUrl", label: "APP_URL" },
 ];
 
+type OwnerStatus = {
+  connected: boolean;
+  ownerName: string | null;
+  alertShopReply: boolean;
+  alertOrder: boolean;
+  pendingLink: string | null;
+  botUsername: string | null;
+};
+
 export default function TelegramPage() {
   const [status, setStatus] = useState<Status | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [acting, setActing] = useState(false);
+
+  // Owner alerts state
+  const [owner, setOwner] = useState<OwnerStatus | null>(null);
+  const [ownerError, setOwnerError] = useState<string | null>(null);
+  const [ownerNotice, setOwnerNotice] = useState<string | null>(null);
+  const [ownerPhone, setOwnerPhone] = useState("");
+  const [ownerBusy, setOwnerBusy] = useState(false);
+
+  const loadOwner = useCallback(async () => {
+    try {
+      setOwner(await apiRequest<OwnerStatus>("/api/telegram/owner"));
+      setOwnerError(null);
+    } catch (e) {
+      setOwnerError(e instanceof Error ? e.message : "Failed to load.");
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOwner();
+  }, [loadOwner]);
+
+  async function ownerAction(body: Record<string, unknown>, label: string) {
+    setOwnerBusy(true);
+    setOwnerError(null);
+    setOwnerNotice(null);
+    try {
+      await apiRequest("/api/telegram/owner", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      setOwnerNotice(label);
+      await loadOwner();
+    } catch (e) {
+      setOwnerError(e instanceof Error ? e.message : "Action failed.");
+    } finally {
+      setOwnerBusy(false);
+    }
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -211,6 +259,150 @@ export default function TelegramPage() {
             to fix it.
           </p>
         )}
+      </section>
+
+      {/* Owner alerts */}
+      <section className="mt-6 rounded-lg border border-slate-200 bg-white p-6">
+        <h2 className="text-lg font-semibold">Owner alerts</h2>
+        {ownerError && <p className="mt-3 text-sm text-red-600">{ownerError}</p>}
+        {ownerNotice && (
+          <p className="mt-3 text-sm text-green-700">{ownerNotice}</p>
+        )}
+
+        <p className="mt-3 text-sm">
+          Status:{" "}
+          {owner === null ? (
+            "…"
+          ) : owner.connected ? (
+            <span className="text-green-700">
+              Connected{owner.ownerName ? ` — ${owner.ownerName}` : ""}
+            </span>
+          ) : (
+            <span className="text-slate-500">Not connected</span>
+          )}
+        </p>
+
+        {/* One-time connect link */}
+        {!owner?.connected && (
+          <div className="mt-4">
+            <button
+              type="button"
+              disabled={ownerBusy}
+              onClick={() =>
+                ownerAction({ action: "create_link" }, "Link created.")
+              }
+              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              Create owner link
+            </button>
+
+            {owner?.pendingLink && (
+              <div className="mt-4 rounded-md border border-slate-200 p-4">
+                <p className="font-mono text-xs break-all">
+                  {owner.pendingLink}
+                </p>
+                <div className="mt-3 flex justify-center">
+                  <QRCodeSVG value={owner.pendingLink} size={140} />
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigator.clipboard.writeText(owner.pendingLink!)
+                  }
+                  className="mt-3 w-full rounded-md border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
+                >
+                  Copy link
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Toggles (only meaningful when connected) */}
+        <div className="mt-4 space-y-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={owner?.alertShopReply ?? false}
+              disabled={ownerBusy || !owner?.connected}
+              onChange={(e) =>
+                ownerAction(
+                  {
+                    action: "toggle",
+                    setting: "alert_shop_reply",
+                    enabled: e.target.checked,
+                  },
+                  e.target.checked ? "Shop reply alerts on." : "Shop reply alerts off.",
+                )
+              }
+              className="h-4 w-4"
+            />
+            Alert me when a shop replies (quotes and messages)
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={owner?.alertOrder ?? false}
+              disabled={ownerBusy || !owner?.connected}
+              onChange={(e) =>
+                ownerAction(
+                  {
+                    action: "toggle",
+                    setting: "alert_order",
+                    enabled: e.target.checked,
+                  },
+                  e.target.checked ? "Order alerts on." : "Order alerts off.",
+                )
+              }
+              className="h-4 w-4"
+            />
+            Alert me when an order is placed
+          </label>
+        </div>
+
+        {/* Phone number for records */}
+        <div className="mt-4 max-w-xs">
+          <label
+            htmlFor="owner-phone"
+            className="block text-sm font-medium text-slate-700"
+          >
+            Owner phone{" "}
+            <span className="font-normal text-slate-500">
+              (for your records only)
+            </span>
+          </label>
+          <div className="mt-1 flex gap-2">
+            <input
+              id="owner-phone"
+              type="tel"
+              value={ownerPhone}
+              onChange={(e) => setOwnerPhone(e.target.value)}
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={ownerBusy}
+              onClick={() =>
+                ownerAction(
+                  { action: "save_phone", phone: ownerPhone },
+                  "Phone saved.",
+                )
+              }
+              className="shrink-0 rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50"
+            >
+              Save
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={ownerBusy || !owner?.connected}
+          onClick={() => ownerAction({ action: "test_alert" }, "Test alert sent.")}
+          className="mt-4 rounded-md border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50 disabled:opacity-50"
+        >
+          Send test alert
+        </button>
       </section>
     </div>
   );

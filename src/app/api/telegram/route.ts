@@ -19,6 +19,7 @@ import {
   sendTemplate,
 } from "@/lib/telegram";
 import { parsePriceSen } from "@/lib/price";
+import { alertOwner, connectOwner, requestLink } from "@/lib/owner-alert";
 
 type TelegramUpdate = {
   update_id: number;
@@ -26,6 +27,7 @@ type TelegramUpdate = {
     message_id: number;
     chat: { id: number };
     text?: string;
+    from?: { first_name?: string; last_name?: string; username?: string };
     reply_to_message?: { message_id: number };
   };
   callback_query?: {
@@ -80,12 +82,35 @@ async function handleMessage(
   const text = message.text.trim();
   const chatId = message.chat.id;
 
-  // /start <code> — shop connect flow
+  // /start <code> — shop connect flow, and /start owner_<code> for the owner
   if (text.startsWith("/start")) {
-    const code = text.split(/\s+/)[1];
-    if (code) {
+    const arg = text.split(/\s+/)[1];
+    if (arg) {
+      // Owner connect: /start owner_<code>
+      if (arg.startsWith("owner_")) {
+        const senderName = message.from
+          ? [message.from.first_name, message.from.last_name]
+              .filter(Boolean)
+              .join(" ")
+          : null;
+        const ownerName = await connectOwner(
+          db,
+          arg.slice("owner_".length),
+          chatId,
+          senderName,
+        );
+        if (ownerName) {
+          await sendTemplate(db, chatId, "owner_connected", {
+            owner: ownerName,
+          });
+        } else {
+          await sendTemplate(db, chatId, "invalid_join", {});
+        }
+        return;
+      }
+
       const shop = (
-        await db.select().from(shops).where(eq(shops.joinCode, code))
+        await db.select().from(shops).where(eq(shops.joinCode, arg))
       )[0];
       if (shop) {
         await db
@@ -117,7 +142,7 @@ async function handleMessage(
     return;
   }
 
-  await handleShopReply(shop.id, chatId, message, text);
+  await handleShopReply(shop.id, shop.name, chatId, message, text);
 }
 
 /**
@@ -126,6 +151,7 @@ async function handleMessage(
  */
 async function handleShopReply(
   shopId: number,
+  shopName: string,
   chatId: number,
   message: { message_id: number; reply_to_message?: { message_id: number } },
   text: string,
@@ -145,6 +171,12 @@ async function handleShopReply(
     text,
     telegramMessageId: message.message_id,
   });
+
+  // Resolve request brief for alerts
+  const requestRow = (
+    await db.select().from(requests).where(eq(requests.id, requestId))
+  )[0];
+  const link = requestLink(process.env.APP_URL, requestId);
 
   // Extract a price; when found, record the quote and update the status
   const priceSen = parsePriceSen(text);
@@ -169,7 +201,27 @@ async function handleShopReply(
         .set({ status: "quoted", submittedAt: new Date() })
         .where(eq(requestShops.id, linkRow.id));
     }
-    await notifyOwnerOfQuote(requestId, shopId, priceSen, text);
+    await alertOwner(db, "shop_reply", "owner_quote", {
+      shop: shopName,
+      price: `RM ${(priceSen / 100).toFixed(2)}`,
+      car: requestRow?.makeName.toLowerCase(),
+      model: requestRow?.modelName.toLowerCase(),
+      year: String(requestRow?.year ?? ""),
+      part: (requestRow?.partText ?? "").toLowerCase(),
+      reply: text,
+      link,
+    });
+  } else {
+    // Shop replied without a price — still alert the owner.
+    await alertOwner(db, "shop_reply", "owner_reply", {
+      shop: shopName,
+      car: requestRow?.makeName.toLowerCase(),
+      model: requestRow?.modelName.toLowerCase(),
+      year: String(requestRow?.year ?? ""),
+      part: (requestRow?.partText ?? "").toLowerCase(),
+      reply: text,
+      link,
+    });
   }
 }
 
@@ -276,17 +328,3 @@ async function handleCallbackQuery(
   await answerCallbackQuery(query.id);
 }
 
-/**
- * Owner alert for a new quote. The owner chat isn't wired up yet, so for
- * now this just logs the alert that would be sent.
- */
-async function notifyOwnerOfQuote(
-  requestId: number,
-  shopId: number,
-  priceSen: number,
-  replyText: string,
-) {
-  console.log(
-    `[owner-alert] quote: request=${requestId} shop=${shopId} price=${priceSen} sen, reply="${replyText}"`,
-  );
-}
