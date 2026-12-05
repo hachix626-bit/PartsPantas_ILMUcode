@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { apiRequest } from "@/lib/client-api";
-import { formatPrice } from "@/lib/templates";
+import { formatPrice, formatPickup } from "@/lib/templates";
+import Modal from "@/components/modal";
 
 type ThreadMessage = {
   id: number;
@@ -71,6 +72,13 @@ export default function RequestDetailPage() {
   const [sendError, setSendError] = useState<string | null>(null);
   const [sendNotice, setSendNotice] = useState<string | null>(null);
 
+  // Order dialog state
+  const [choosing, setChoosing] = useState<RequestDetail["quotes"][number] | null>(null);
+  const [pickupDate, setPickupDate] = useState("");
+  const [pickupTime, setPickupTime] = useState("");
+  const [ordering, setOrdering] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+
   const load = useCallback(async () => {
     if (!id) return;
     try {
@@ -106,6 +114,31 @@ export default function RequestDetailPage() {
       setSendError(err instanceof Error ? err.message : "Failed to send.");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function confirmOrder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data || !choosing) return;
+    setOrdering(true);
+    setOrderError(null);
+    try {
+      await apiRequest(`/api/requests/${data.request.id}/order`, {
+        method: "POST",
+        body: JSON.stringify({
+          quoteId: choosing.id,
+          pickupDate: pickupDate || null,
+          pickupTime: pickupTime || null,
+        }),
+      });
+      setChoosing(null);
+      setPickupDate("");
+      setPickupTime("");
+      await load();
+    } catch (err) {
+      setOrderError(err instanceof Error ? err.message : "Failed to order.");
+    } finally {
+      setOrdering(false);
     }
   }
 
@@ -157,6 +190,21 @@ export default function RequestDetailPage() {
         </Link>
       </div>
 
+      {/* Pickup info banner after ordering */}
+      {request.status === "ordered" && (
+        <section className="mt-6 rounded-lg border border-green-200 bg-green-50 p-4">
+          <p className="text-sm font-medium text-green-900">
+            Order placed
+            {cheapest && cheapest.isChosen
+              ? ` — ${cheapest.shopName} at ${formatPrice(cheapest.priceSen ?? 0)}`
+              : ""}
+            {request.pickupDate || request.pickupTime
+              ? ` · Pickup: ${formatPickup(request.pickupDate, request.pickupTime) || "—"}`
+              : ""}
+          </p>
+        </section>
+      )}
+
       {/* Quotes comparison */}
       <section className="mt-8">
         <h2 className="text-lg font-semibold">
@@ -171,12 +219,15 @@ export default function RequestDetailPage() {
                 <th className="px-4 py-2.5 font-medium">Message</th>
                 <th className="px-4 py-2.5 font-medium">Condition</th>
                 <th className="px-4 py-2.5 font-medium">Pickup</th>
+                {request.status === "open" && (
+                  <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                )}
               </tr>
             </thead>
             <tbody>
               {sortedQuotes.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={request.status === "open" ? 6 : 5} className="px-4 py-6 text-center text-slate-500">
                     No quotes yet — the table updates automatically as shops reply.
                   </td>
                 </tr>
@@ -217,6 +268,20 @@ export default function RequestDetailPage() {
                       <td className="px-4 py-2.5 text-slate-600">
                         {q.pickupNote ?? "—"}
                       </td>
+                      {request.status === "open" && (
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOrderError(null);
+                              setChoosing(q);
+                            }}
+                            className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+                          >
+                            Choose
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -357,6 +422,79 @@ export default function RequestDetailPage() {
             ))}
           </ul>
         </section>
+      )}
+
+      {/* Order confirm dialog */}
+      {choosing && (
+        <Modal title="Choose this quote" onClose={() => setChoosing(null)}>
+          <p className="text-sm text-slate-700">
+            Choose <strong>{choosing.shopName}</strong> at{" "}
+            <strong>
+              {choosing.priceSen !== null
+                ? formatPrice(choosing.priceSen)
+                : "no price"}
+            </strong>
+            ?
+          </p>
+
+          <form onSubmit={confirmOrder}>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="pickup-date"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Pickup date{" "}
+                  <span className="font-normal text-slate-500">(optional)</span>
+                </label>
+                <input
+                  id="pickup-date"
+                  type="date"
+                  value={pickupDate}
+                  onChange={(e) => setPickupDate(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="pickup-time"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Pickup time{" "}
+                  <span className="font-normal text-slate-500">(optional)</span>
+                </label>
+                <input
+                  id="pickup-time"
+                  type="time"
+                  value={pickupTime}
+                  onChange={(e) => setPickupTime(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {orderError && (
+              <p className="mt-3 text-sm text-red-600">{orderError}</p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setChoosing(null)}
+                className="rounded-md border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={ordering}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                {ordering ? "Placing order…" : "Confirm order"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

@@ -74,6 +74,32 @@ export async function alertOwnerNoStock(
   console.log(`[owner-alert] no_stock: request=${brief.requestId} shop=${shopName}`);
 }
 
+/** Send the owner_order template (falls back to a log line). */
+export async function alertOwnerOrder(
+  db: Db,
+  brief: RequestBrief,
+  shopName: string,
+  priceSen: number,
+  pickup: string | null,
+  linkUrl: string | null,
+): Promise<void> {
+  const body = await getTemplateBody(db, "owner_order");
+  const text = renderTemplate(body, {
+    shop: shopName,
+    price: formatPrice(priceSen),
+    car: brief.makeName.toLowerCase(),
+    model: brief.modelName.toLowerCase(),
+    year: String(brief.year),
+    part: (brief.partText ?? "").toLowerCase(),
+    pickup,
+    link: linkUrl,
+  });
+  await deliver(db, text);
+  console.log(
+    `[owner-alert] order: request=${brief.requestId} shop=${shopName} price=${priceSen} sen pickup=${pickup ?? "—"}`,
+  );
+}
+
 async function deliver(db: Db, text: string): Promise<void> {
   const chatId = await ownerChatId(db);
   if (chatId === null) {
