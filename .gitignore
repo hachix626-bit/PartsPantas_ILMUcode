@@ -7,3 +7,4 @@ out/
 data/
 *.log
 seed.local.json
+*.tsbuildinfo
