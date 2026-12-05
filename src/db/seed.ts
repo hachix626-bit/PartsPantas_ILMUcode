@@ -98,11 +98,11 @@ const shopCategoryData: Record<string, string[]> = {
 // edits made through the app survive re-seeding. A missing row means
 // "use the default text" in code (see src/lib/templates.ts), so seeding
 // them is optional and just makes the texts editable in the app sooner.
-import { DEFAULT_TEMPLATES, TEMPLATE_KEYS } from "../lib/templates";
+import { TEMPLATE_DEFS } from "../lib/templates";
 
-const templateData = TEMPLATE_KEYS.map((key) => ({
-  key,
-  body: DEFAULT_TEMPLATES[key],
+const templateData = TEMPLATE_DEFS.map((t) => ({
+  key: t.key,
+  body: t.defaultBody,
 }));
 
 // Settings — only inserted if missing; existing values are never overwritten
@@ -230,13 +230,13 @@ async function seed() {
   }
 
   // Drop keys no longer used by the app
-  const usedTemplateKeys = TEMPLATE_KEYS;
+  const usedTemplateKeys = new Set(TEMPLATE_DEFS.map((t) => t.key));
   const allTemplates = await db
     .select({ key: messageTemplates.key })
     .from(messageTemplates);
   const obsoleteTemplates = allTemplates
     .map((t) => t.key)
-    .filter((key) => !usedTemplateKeys.includes(key as never));
+    .filter((key) => !usedTemplateKeys.has(key));
   if (obsoleteTemplates.length > 0) {
     await db
       .delete(messageTemplates)

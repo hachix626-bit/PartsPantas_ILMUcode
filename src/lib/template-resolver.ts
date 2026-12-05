@@ -5,19 +5,20 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db";
 import { messageTemplates } from "@/db/schema";
-import { DEFAULT_TEMPLATES, renderTemplate } from "@/lib/templates";
-import { formatPickup, formatPrice } from "@/lib/format";
-import type { TemplateKey } from "@/lib/templates";
+import {
+  defaultBody,
+  renderTemplate,
+} from "@/lib/templates";
 
 export async function getTemplateBody(
   db: Db,
-  key: TemplateKey,
+  key: string,
 ): Promise<string> {
   const rows = await db
     .select({ body: messageTemplates.body })
     .from(messageTemplates)
     .where(eq(messageTemplates.key, key));
-  return rows[0]?.body ?? DEFAULT_TEMPLATES[key];
+  return rows[0]?.body ?? defaultBody(key);
 }
 
 export type TemplateValues = Record<string, string | null | undefined>;
@@ -28,11 +29,9 @@ export type TemplateValues = Record<string, string | null | undefined>;
  */
 export async function renderTemplateFromDb(
   db: Db,
-  key: TemplateKey,
+  key: string,
   values: TemplateValues,
 ): Promise<string> {
   const body = await getTemplateBody(db, key);
   return renderTemplate(body, values);
 }
-
-export { formatPickup, formatPrice };
