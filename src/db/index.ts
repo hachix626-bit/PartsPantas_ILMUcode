@@ -13,8 +13,8 @@ export const db: Db = createDb();
 
 export function createDb(url?: string, authToken?: string): Db {
   const client: Client = createClient({
-    url: url ?? process.env.DATABASE_URL ?? "file:./data/app.db",
-    authToken: authToken ?? process.env.DATABASE_AUTH_TOKEN,
+    url: url || process.env.DATABASE_URL || "file:./data/app.db",
+    authToken: authToken || process.env.DATABASE_AUTH_TOKEN || undefined,
   });
   return drizzle(client, { schema });
 }
