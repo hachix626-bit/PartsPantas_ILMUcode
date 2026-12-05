@@ -1,0 +1,252 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { apiRequest } from "@/lib/client-api";
+import { formatPrice } from "@/lib/templates";
+
+type RequestDetail = {
+  request: {
+    id: number;
+    makeName: string;
+    modelName: string;
+    year: number;
+    partText: string | null;
+    note: string | null;
+    status: string;
+    createdAt: string;
+    pickupDate: string | null;
+    pickupTime: string | null;
+  };
+  shops: {
+    id: number;
+    shopId: number;
+    shopName: string;
+    status: string;
+    formToken: string;
+    submittedAt: string | null;
+  }[];
+  quotes: {
+    id: number;
+    shopId: number;
+    shopName: string;
+    priceSen: number | null;
+    rawText: string;
+    conditionNote: string | null;
+    pickupNote: string | null;
+    isChosen: boolean;
+    createdAt: string;
+  }[];
+};
+
+const shopStatusStyles: Record<string, string> = {
+  sent: "bg-slate-100 text-slate-600",
+  opened: "bg-blue-100 text-blue-800",
+  quoted: "bg-green-100 text-green-800",
+  form_quoted: "bg-green-100 text-green-800",
+  no_stock: "bg-red-100 text-red-700",
+  failed: "bg-red-100 text-red-700",
+};
+
+export default function RequestDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = params?.id;
+  const [data, setData] = useState<RequestDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!id) return;
+    try {
+      const d = await apiRequest<RequestDetail>(`/api/requests/${id}`);
+      setData(d);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load request.");
+    }
+  }, [id]);
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  if (error) {
+    return (
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Request</h1>
+        <p className="mt-4 text-sm text-red-600">{error}</p>
+        <Link href="/" className="mt-4 inline-block text-sm underline">
+          Back to dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return <p className="text-sm text-slate-500">Loading…</p>;
+  }
+
+  const { request } = data;
+  const quotedShopIds = new Set(data.quotes.map((q) => q.shopId));
+  const noStockShops = data.shops.filter((s) => s.status === "no_stock");
+  const failedShops = data.shops.filter((s) => s.status === "failed");
+  const pendingShops = data.shops.filter(
+    (s) => !["quoted", "form_quoted", "no_stock", "failed"].includes(s.status),
+  );
+  const sortedQuotes = [...data.quotes].sort(
+    (a, b) => (a.priceSen ?? Infinity) - (b.priceSen ?? Infinity),
+  );
+  const cheapest = sortedQuotes.find((q) => q.priceSen !== null);
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">
+            <span className="capitalize">{request.makeName}</span>{" "}
+            {request.modelName} {request.year}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            {request.partText} · requested{" "}
+            {new Date(request.createdAt).toLocaleString("en-MY")}
+          </p>
+          {request.note && (
+            <p className="mt-1 text-sm text-slate-500">Note: {request.note}</p>
+          )}
+        </div>
+        <Link href="/" className="text-sm underline text-slate-600 hover:text-slate-900">
+          Back
+        </Link>
+      </div>
+
+      {/* Quotes comparison */}
+      <section className="mt-8">
+        <h2 className="text-lg font-semibold">
+          Quotes ({sortedQuotes.length})
+        </h2>
+        <div className="mt-3 overflow-hidden rounded-lg border border-slate-200">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-left text-slate-600">
+                <th className="px-4 py-2.5 font-medium">Shop</th>
+                <th className="px-4 py-2.5 font-medium">Price</th>
+                <th className="px-4 py-2.5 font-medium">Message</th>
+                <th className="px-4 py-2.5 font-medium">Condition</th>
+                <th className="px-4 py-2.5 font-medium">Pickup</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedQuotes.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                    No quotes yet — the table updates automatically as shops reply.
+                  </td>
+                </tr>
+              ) : (
+                sortedQuotes.map((q) => {
+                  const isCheapest = cheapest !== undefined && q.id === cheapest.id;
+                  return (
+                    <tr
+                      key={q.id}
+                      className={`border-b border-slate-100 last:border-b-0 ${
+                        isCheapest ? "bg-green-50" : ""
+                      }`}
+                    >
+                      <td className="px-4 py-2.5">
+                        {q.shopName}
+                        {isCheapest && (
+                          <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
+                            Cheapest
+                          </span>
+                        )}
+                        {q.isChosen && (
+                          <span className="ml-2 rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800">
+                            Chosen
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 font-medium">
+                        {q.priceSen !== null ? formatPrice(q.priceSen) : "—"}
+                      </td>
+                      <td className="max-w-xs px-4 py-2.5">
+                        <span className="line-clamp-2 text-slate-700">
+                          {q.rawText}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-600">
+                        {q.conditionNote ?? "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-600">
+                        {q.pickupNote ?? "—"}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* No stock */}
+      {noStockShops.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-lg font-semibold">No stock</h2>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {noStockShops.map((s) => (
+              <li
+                key={s.id}
+                className="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-sm text-red-700"
+              >
+                {s.shopName}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Shops without a reply yet — amber */}
+      {pendingShops.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-lg font-semibold">Waiting for reply</h2>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {pendingShops.map((s) => (
+              <li
+                key={s.id}
+                className="rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm text-amber-800"
+              >
+                {s.shopName}
+                <span
+                  className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
+                    shopStatusStyles[s.status] ?? ""
+                  }`}
+                >
+                  {s.status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Failed sends */}
+      {failedShops.length > 0 && (
+        <section className="mt-8">
+          <h2 className="text-lg font-semibold">Failed to send</h2>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {failedShops.map((s) => (
+              <li
+                key={s.id}
+                className="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-sm text-red-700"
+              >
+                {s.shopName}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
